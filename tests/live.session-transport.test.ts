@@ -297,6 +297,7 @@ async function tool(
   args: Record<string, unknown>,
   timeoutMs = TOOL_TIMEOUT_MS,
   quiet = false,
+  firstBlockOnly = false,
 ): Promise<string> {
   const t0 = Date.now();
   const res = toolResult.parse(
@@ -304,9 +305,10 @@ async function tool(
       timeout: timeoutMs,
     }),
   );
-  const text = res.content
-    .map((c) => (c.type === "text" ? c.text : ""))
-    .join("\n");
+  const texts = res.content.map((c): string =>
+    c.type === "text" && typeof c.text === "string" ? c.text : "",
+  );
+  const text = texts.join("\n");
   if (!quiet)
     log(
       name,
@@ -315,7 +317,7 @@ async function tool(
       }${abridge(text, name === "agent_read" ? 4_000 : 900)}`,
     );
   if (res.isError) throw new Error(`${name} returned an error: ${text}`);
-  return text;
+  return firstBlockOnly ? (texts[0] ?? "") : text;
 }
 
 // -- herdr output contracts (what this test reads, nothing more) --------------
@@ -696,14 +698,17 @@ async function waitOnTheSessionSocket(): Promise<void> {
 }
 
 async function removeWorktree(s: Scratch): Promise<void> {
+  // The first text block only: a closing tool returns the CLI's output first and its process count beside it.
   const removed = worktreeRemoved.parse(
     envelope.parse(
       json(
-        await tool("worktree_remove", {
-          id: s.workspaceId,
-          force: true,
-          session: SESSION,
-        }),
+        await tool(
+          "worktree_remove",
+          { id: s.workspaceId, force: true, session: SESSION },
+          TOOL_TIMEOUT_MS,
+          false,
+          true,
+        ),
       ),
     ).result,
   );

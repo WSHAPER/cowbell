@@ -96,6 +96,16 @@ describe("session transport decision (server registration)", () => {
     expect(b).toContain("sessions.sessionStop(v.name)");
   });
 
+  it("session_stop stops first: the roots are read and stopped before the command", () => {
+    const b = block('"session_stop"', '"session_delete"');
+    const command = b.indexOf("sessions.sessionStop(v.name)");
+    expect(b.indexOf("await roots(v.name)")).toBeLessThan(command);
+    expect(b.indexOf("await stopFirst(r, stop)")).toBeLessThan(command);
+    expect(b.indexOf("await stopFirst(r, stop)")).toBeGreaterThan(
+      b.indexOf("await roots(v.name)"),
+    );
+  });
+
   it("session_delete is registered withT and forwards name", () => {
     const b = block('"session_delete"');
     expect(b).toContain("withT");

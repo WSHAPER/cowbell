@@ -143,9 +143,9 @@ export function agentWait(
  * Pair with workspaceCreate + pane targeting.
  *
  * `model` compiles per kind: opencode spawns `mini -m <model>` (the
- * full TUI takes NO model flag — verified live on v2.0.27, which
- * rejects `-m`/`--model` on the root command; `mini` is the
- * interactive surface that accepts one), every other kind gets the
+ * full TUI takes NO model flag at all, verified live on v2.0.27 and
+ * v2.2.4: it rejects `-m`/`--model` on the root command; `mini` is
+ * the interactive surface that accepts one), every other kind gets the
  * common `-m <model>`. The agent binary owns the flag vocabulary;
  * herdr argv stays authoritative. `model` is exclusive with `args` —
  * both at once is a validation error, no silent precedence. It is

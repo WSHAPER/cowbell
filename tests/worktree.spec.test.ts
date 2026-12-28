@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { agentStart } from "../src/herdr/spec-agent.js";
 import * as s from "../src/herdr/spec-worktree.js";
@@ -153,5 +154,22 @@ describe("worktree + agentStart validation", () => {
 
   it("agentStart rejects empty args array", () => {
     expect(() => agentStart("n", "opencode", "w1:p1", { args: [] })).toThrow();
+  });
+});
+
+describe("worktree_remove registration: stop first, then the command", () => {
+  const src = readFileSync(
+    new URL("../src/mcp/tools/worktree.ts", import.meta.url),
+    "utf8",
+  );
+
+  it("the roots are read and stopped before worktreeRemove runs", () => {
+    const b = src.slice(src.indexOf('"worktree_remove"'));
+    const command = b.indexOf("worktrees.worktreeRemove(");
+    expect(b.indexOf("await roots(v.id, t)")).toBeLessThan(command);
+    expect(b.indexOf("await stopFirst(r, stop)")).toBeLessThan(command);
+    expect(b.indexOf("await stopFirst(r, stop)")).toBeGreaterThan(
+      b.indexOf("await roots(v.id, t)"),
+    );
   });
 });

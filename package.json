@@ -30,7 +30,7 @@
     "reference:herdr-events": "bash scripts/dump-herdr-events-surface.sh",
     "e2e": "bash scripts/e2e.sh",
     "e2e:wait-own-pane": "node scripts/lib/wait-own-pane.mjs",
-    "e2e:session": "npm run build && COWBELL_E2E_SESSION_TRANSPORT=1 vitest run tests/live.session-transport.test.ts",
+    "e2e:session": "npm run build && COWBELL_E2E_SESSION_TRANSPORT=1 vitest run tests/live.session-transport.test.ts tests/live.stop-before-close.test.ts",
     "bench": "bash scripts/e2e.sh --bench",
     "hooks:install": "git config core.hooksPath .githooks",
     "deploy": "bash scripts/deploy.sh",
