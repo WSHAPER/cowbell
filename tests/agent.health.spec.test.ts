@@ -1,3 +1,6 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describe, expect, it } from "vitest";
 import {
   agentHealth,
@@ -6,6 +9,7 @@ import {
   type HealthDeps,
 } from "../src/herdr/health.js";
 import type { Transport } from "../src/herdr/transport-args.js";
+import { registerAgentHealthTools } from "../src/mcp/tools/agent-health.js";
 
 /**
  * The agent_health decision matrix. The verdict is derived from three
@@ -41,6 +45,14 @@ const OFF_MACHINE: [string, Transport, string[]][] = [
  * machine and remote lose it.
  */
 const SESSION: Transport = { kind: "session", name: "fleet" };
+
+/**
+ * The two states an agent RESTS in: `idle`, and `done` — a full TUI
+ * whose pane is not focused rests on `done` (seen live, three times on
+ * 2026-12-28), so health.ts weighs the one exactly as the other; every
+ * case whose subject is the idle state runs under both.
+ */
+type Resting = "idle" | "done";
 
 function fakeDeps(
   herdrOut: (call: Call) => string,
@@ -147,10 +159,8 @@ const notFoundDeps = (paneResult: (call: Call) => string) =>
 // -- alive + native opencode session ------------------------------------------
 
 describe("agentHealth: alive agents with a native session", () => {
-  it(
-    "idle + clean tail → healthy; one herdr call, one desc API call",
-    aliveIdleCleanTail,
-  );
+  it("idle + clean tail → healthy; one herdr call, one desc API call", () =>
+    aliveCleanTail("idle"));
 
   it("working → progressing (errors do not outrank it)", async () => {
     const { deps } = fakeDeps(
@@ -192,9 +202,9 @@ describe("agentHealth: alive agents with a native session", () => {
   });
 });
 
-async function aliveIdleCleanTail() {
+async function aliveCleanTail(status: Resting) {
   const { deps, herdrCalls, opencodeCalls } = fakeDeps(
-    () => agentGet({ agent_session: NATIVE_SESSION }),
+    () => agentGet({ agent_status: status, agent_session: NATIVE_SESSION }),
     () =>
       ocEnvelope([
         msg({ type: "idle", created: NOW - 30_000, id: "m-idle" }),
@@ -215,7 +225,7 @@ async function aliveIdleCleanTail() {
     pane_id: "w20:p1",
   });
   expect(r.state).toEqual({
-    status: "idle",
+    status,
     reliable: true,
     note: "state tracked via the native agent_session",
   });
@@ -248,44 +258,33 @@ async function aliveIdleCleanTail() {
 // -- the stall signatures ------------------------------------------------------
 
 describe("agentHealth: stalled-suspect", () => {
-  it(
-    "idle + newest act IS a transport error (however old) → stalled-suspect",
-    newestActIsTransportError,
-  );
+  it("idle + newest act IS a transport error (however old) → stalled-suspect", () =>
+    newestActIsTransportError("idle"));
 
-  it(
-    "idle + transport error within the window (activity continued after) → stalled-suspect",
-    errorInsideWindowThenActivity,
-  );
+  it("idle + transport error within the window (activity continued after) → stalled-suspect", () =>
+    errorInsideWindowThenActivity("idle"));
 
-  it(
-    "old error followed by newer activity, both outside the window → healthy, error kept",
-    oldErrorNewerActivityOutsideWindow,
-  );
+  it("old error followed by newer activity, both outside the window → healthy, error kept", () =>
+    oldErrorNewerActivityOutsideWindow("idle"));
 
-  it(
-    "aborted turn as the newest act → stalled-suspect, kind turn-aborted",
-    abortedTurnNewestAct,
-  );
+  it("aborted turn as the newest act → stalled-suspect, kind turn-aborted", () =>
+    abortedTurnNewestAct("idle"));
 
-  it(
-    "user text mentioning timeouts is NOT an error event (nudge guard)",
-    userTextMentioningTimeouts,
-  );
+  it("user text mentioning timeouts is NOT an error event (nudge guard)", () =>
+    userTextMentioningTimeouts("idle"));
 
-  it(
-    "assistant NARRATION quoting the error phrase is not an error event either",
-    narrationQuotingErrorPhrase,
-  );
+  it("assistant NARRATION quoting the error phrase is not an error event either", () =>
+    narrationQuotingErrorPhrase("idle"));
 
-  it("custom recent_ms narrows the window", customRecentMsNarrowsWindow);
+  it("custom recent_ms narrows the window", () =>
+    customRecentMsNarrowsWindow("idle"));
 });
 
-async function newestActIsTransportError() {
+async function newestActIsTransportError(status: Resting) {
   const stallAt = NOW - 3 * 60 * 60 * 1000; // 3h ago — far outside window
   // fixtures are NEWEST-FIRST: the API is queried with order=desc
   const { deps } = fakeDeps(
-    () => agentGet({ agent_session: NATIVE_SESSION }),
+    () => agentGet({ agent_status: status, agent_session: NATIVE_SESSION }),
     () =>
       ocEnvelope([
         msg({ type: "idle", created: stallAt + 1000, id: "m-idle" }),
@@ -299,6 +298,11 @@ async function newestActIsTransportError() {
   );
   const r = await agentHealth("w20:p1", {}, deps);
   expect(r.verdict).toBe("stalled-suspect");
+  expect(r.state.status).toBe(status);
+  // the note names the resting state it actually weighed
+  expect(r.notes.join(" ")).toContain(
+    `state ${status} + recent transport-error`,
+  );
   if (!r.transcript.available) return;
   expect(r.transcript.errors[0]).toMatchObject({
     kind: "transport-error",
@@ -309,9 +313,9 @@ async function newestActIsTransportError() {
   expect(r.notes.join(" ")).toMatch(/silent-stall signature/);
 }
 
-async function errorInsideWindowThenActivity() {
+async function errorInsideWindowThenActivity(status: Resting) {
   const { deps } = fakeDeps(
-    () => agentGet({ agent_session: NATIVE_SESSION }),
+    () => agentGet({ agent_status: status, agent_session: NATIVE_SESSION }),
     () =>
       ocEnvelope([
         msg({ type: "idle", created: NOW - 3 * 60 * 1000, id: "m-idle" }),
@@ -335,9 +339,9 @@ async function errorInsideWindowThenActivity() {
   expect(r.transcript.errors[0]!.recent).toBe(true); // window rule
 }
 
-async function oldErrorNewerActivityOutsideWindow() {
+async function oldErrorNewerActivityOutsideWindow(status: Resting) {
   const { deps } = fakeDeps(
-    () => agentGet({ agent_session: NATIVE_SESSION }),
+    () => agentGet({ agent_status: status, agent_session: NATIVE_SESSION }),
     () =>
       ocEnvelope([
         msg({
@@ -366,9 +370,9 @@ async function oldErrorNewerActivityOutsideWindow() {
   expect(r.transcript.errors[0]!.recent).toBe(false);
 }
 
-async function abortedTurnNewestAct() {
+async function abortedTurnNewestAct(status: Resting) {
   const { deps } = fakeDeps(
-    () => agentGet({ agent_session: NATIVE_SESSION }),
+    () => agentGet({ agent_status: status, agent_session: NATIVE_SESSION }),
     () =>
       ocEnvelope([
         msg({ type: "aborted", created: NOW - 45 * 60 * 1000, id: "m-ab" }),
@@ -383,9 +387,9 @@ async function abortedTurnNewestAct() {
   });
 }
 
-async function userTextMentioningTimeouts() {
+async function userTextMentioningTimeouts(status: Resting) {
   const { deps } = fakeDeps(
-    () => agentGet({ agent_session: NATIVE_SESSION }),
+    () => agentGet({ agent_status: status, agent_session: NATIVE_SESSION }),
     () =>
       ocEnvelope([
         msg({
@@ -409,12 +413,12 @@ async function userTextMentioningTimeouts() {
   expect(r.transcript.latest_act).toMatchObject({ role: "assistant" });
 }
 
-async function narrationQuotingErrorPhrase() {
+async function narrationQuotingErrorPhrase(status: Resting) {
   // Field-verified false positive: agents discussing transport errors
   // (or echoing pane greps) produced every prose occurrence found in a
   // live 8-session sweep — narration is not a stall.
   const { deps } = fakeDeps(
-    () => agentGet({ agent_session: NATIVE_SESSION }),
+    () => agentGet({ agent_status: status, agent_session: NATIVE_SESSION }),
     () =>
       ocEnvelope([
         msg({
@@ -436,9 +440,9 @@ async function narrationQuotingErrorPhrase() {
   expect(r.transcript.errors).toEqual([]);
 }
 
-async function customRecentMsNarrowsWindow() {
+async function customRecentMsNarrowsWindow(status: Resting) {
   const { deps } = fakeDeps(
-    () => agentGet({ agent_session: NATIVE_SESSION }),
+    () => agentGet({ agent_status: status, agent_session: NATIVE_SESSION }),
     () =>
       ocEnvelope([
         msg({
@@ -460,6 +464,137 @@ async function customRecentMsNarrowsWindow() {
   expect(r.verdict).toBe("healthy");
   if (!r.transcript.available) return;
   expect(r.transcript.errors[0]!.recent).toBe(false);
+}
+
+// -- done is weighed as idle ----------------------------------------------------
+
+/**
+ * `done` is weighed exactly as `idle` is (docs/stop-before-close.md §4):
+ * a full TUI whose pane is not focused rests on `done`, and before the
+ * cure an agent in that state with a recent error, or without its
+ * transcript, derived `healthy`. Every case above whose subject is the
+ * idle state has its twin here — the SAME fixture under `done` — plus
+ * the degradations that leave an agent without its transcript: the
+ * note names `done` as it names `idle`. The weighing stays about
+ * RESTING states: `working` with the same recent error is not a stall.
+ */
+describe("agentHealth: done is weighed as idle", () => {
+  it("done + clean tail → healthy (a resting agent is not a stall)", () =>
+    aliveCleanTail("done"));
+
+  it("done + newest act IS a transport error (however old) → stalled-suspect", () =>
+    newestActIsTransportError("done"));
+
+  it("done + transport error within the window (activity continued after) → stalled-suspect", () =>
+    errorInsideWindowThenActivity("done"));
+
+  it("done + old error followed by newer activity, both outside the window → healthy, error kept", () =>
+    oldErrorNewerActivityOutsideWindow("done"));
+
+  it("done + aborted turn as the newest act → stalled-suspect, kind turn-aborted", () =>
+    abortedTurnNewestAct("done"));
+
+  it("done + user text mentioning timeouts is NOT an error event (nudge guard)", () =>
+    userTextMentioningTimeouts("done"));
+
+  it("done + assistant NARRATION quoting the error phrase is not an error event either", () =>
+    narrationQuotingErrorPhrase("done"));
+
+  it("done + custom recent_ms narrows the window", () =>
+    customRecentMsNarrowsWindow("done"));
+
+  it(
+    "done + opencode API unreachable → unavailable, healthy, the note names done",
+    doneApiUnreachable,
+  );
+
+  it(
+    "done + non-opencode native session → unavailable, the note names done",
+    doneNonOpencodeSession,
+  );
+
+  for (const [kind, t] of OFF_MACHINE) {
+    it(`done + off this machine (${kind}) → tail unavailable, the note names done`, () =>
+      doneOffMachine(t));
+  }
+
+  it(
+    "working + the same recent error → NOT stalled-suspect: the weighing stays about resting states",
+    workingWithRecentError,
+  );
+});
+
+/** What a resting agent without its transcript is told, verbatim. */
+const NO_TRANSCRIPT_NOTE =
+  "with no transcript evidence available — verify with agent_read (pane view) before trusting it";
+
+async function doneApiUnreachable() {
+  const { deps } = fakeDeps(
+    () => agentGet({ agent_status: "done", agent_session: NATIVE_SESSION }),
+    () => {
+      throw new Error("spawn opencode ENOENT");
+    },
+  );
+  const r = await agentHealth("w20:p1", {}, deps);
+  expect(r.transcript.available).toBe(false);
+  expect(r.verdict).toBe("healthy"); // no error evidence ≠ no errors
+  expect(r.notes).toContain(`done ${NO_TRANSCRIPT_NOTE}`);
+}
+
+async function doneNonOpencodeSession() {
+  const { deps } = fakeDeps(() =>
+    agentGet({
+      agent: "claude",
+      agent_status: "done",
+      agent_session: {
+        agent: "claude",
+        kind: "id",
+        source: "herdr:claude",
+        value: "claude-fixturesession",
+      },
+    }),
+  );
+  const r = await agentHealth("w9:p1", {}, deps);
+  expect(r.transcript.available).toBe(false);
+  if (r.transcript.available) return;
+  expect(r.transcript.reason).toMatch(/not an opencode session/);
+  expect(r.notes).toContain(`done ${NO_TRANSCRIPT_NOTE}`);
+}
+
+async function doneOffMachine(t: Transport) {
+  const { deps, opencodeCalls } = fakeDeps(() =>
+    agentGet({ agent_status: "done", agent_session: NATIVE_SESSION }),
+  );
+  const r = await agentHealth("w20:p1", { transport: t }, deps);
+  expect(r.transcript.available).toBe(false);
+  expect(opencodeCalls).toHaveLength(0);
+  expect(r.verdict).toBe("healthy");
+  expect(r.notes).toContain(`done ${NO_TRANSCRIPT_NOTE}`);
+}
+
+async function workingWithRecentError() {
+  // The fixture of the done twin "newest act IS a transport error", under
+  // the one state that is not a resting state.
+  const stallAt = NOW - 3 * 60 * 60 * 1000;
+  const { deps } = fakeDeps(
+    () => agentGet({ agent_status: "working", agent_session: NATIVE_SESSION }),
+    () =>
+      ocEnvelope([
+        msg({ type: "idle", created: stallAt + 1000, id: "m-idle" }),
+        msg({
+          type: "synthetic",
+          created: stallAt,
+          id: "m-err",
+          text: TRANSPORT_ERROR,
+        }),
+      ]),
+  );
+  const r = await agentHealth("w20:p1", {}, deps);
+  expect(r.verdict).not.toBe("stalled-suspect");
+  expect(r.verdict).toBe("progressing");
+  if (!r.transcript.available) return;
+  expect(r.transcript.errors[0]!.recent).toBe(true); // the same recent error
+  expect(r.notes.join(" ")).not.toMatch(/silent-stall signature/);
 }
 
 // -- dead: agent_not_found ------------------------------------------------------
@@ -688,5 +823,33 @@ describe("agentHealth: every result validates against the schema", () => {
     for (const r of cases) {
       expect(agentHealthResultSchema.safeParse(r).success).toBe(true);
     }
+  });
+});
+
+// -- the published description -------------------------------------------------
+
+/** The description of `agent_health` as an MCP client is shown it: the registered one. */
+async function registeredDescription(): Promise<string> {
+  const server = new McpServer({ name: "cowbell-test", version: "0.0.0" });
+  registerAgentHealthTools(server); // registration only: no tool is called
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: "cowbell-test-client", version: "0.0.0" });
+  await client.connect(clientTransport);
+  try {
+    const { tools } = await client.listTools();
+    return tools.find((t) => t.name === "agent_health")?.description ?? "";
+  } finally {
+    await client.close();
+    await server.close();
+  }
+}
+
+describe("agent_health: the description an MCP client is shown", () => {
+  it("derives stalled-suspect from idle|done|unknown: done is weighed as idle is, as the code does", async () => {
+    const d = await registeredDescription();
+    expect(d).toContain("stalled-suspect := state idle|done|unknown AND");
+    expect(d).not.toContain("state idle|unknown");
   });
 });

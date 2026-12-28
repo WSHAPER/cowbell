@@ -51,6 +51,9 @@ export class HerdrSocketError extends Error {
   }
 }
 
+/** herdr's config directory, which is the default session's own. */
+const herdrConfigDir = (): string => path.join(homedir(), ".config", "herdr");
+
 /**
  * Socket path resolution, mirroring herdr's own order minus the CLI
  * flags: HERDR_SOCKET_PATH, then a HERDR_SESSION named session, then
@@ -58,27 +61,42 @@ export class HerdrSocketError extends Error {
  */
 export function herdrSocketPath(env: NodeJS.ProcessEnv = process.env): string {
   if (env.HERDR_SOCKET_PATH) return env.HERDR_SOCKET_PATH;
-  const config = path.join(homedir(), ".config", "herdr");
-  if (env.HERDR_SESSION) return sessionSocketPath(env.HERDR_SESSION);
-  return path.join(config, "herdr.sock");
+  if (env.HERDR_SESSION) return sessionSocketPath(env.HERDR_SESSION, env);
+  return path.join(herdrConfigDir(), "herdr.sock");
 }
+
+/** The name herdr's CLI takes for the default session: `--session default`. */
+const DEFAULT_SESSION_NAME = "default";
 
 /**
  * The events socket of one NAMED LOCAL session (herdr 0.9.5: a session
  * owns a directory under ~/.config/herdr/sessions/, verified live —
- * `herdr session list` prints this path). The default session is NOT a
- * named session: it lives at ~/.config/herdr/herdr.sock and is the
- * no-transport case. Design: docs/named-session-transport.md.
+ * `herdr session list` prints this path). Design: docs/named-session-transport.md.
+ *
+ * `default` is the one name that is not a directory under sessions/:
+ * it is the default session itself, whose socket is
+ * ~/.config/herdr/herdr.sock (`herdr session list` prints `default`
+ * there; ~/.config/herdr/sessions/default/herdr.sock does not exist).
+ * herdr's own CLI resolves the name to it, and the flag wins over BOTH
+ * environment variables (verified live, 2026-12-28, in a scratch named
+ * session: `HERDR_SOCKET_PATH=<that session's socket> herdr --session
+ * default status server` prints `socket: ~/.config/herdr/herdr.sock`).
+ * Neither is consulted for the name, then: whatever the environment, a
+ * pane of a named session included, where HERDR_SOCKET_PATH names that
+ * session. So the tools called with `session: "default"` run in the
+ * default session, and a wait scoped to that session reads the same
+ * socket: following HERDR_SOCKET_PATH there had the wait read the
+ * named session and fail with "not found".
  */
-export function sessionSocketPath(name: string): string {
-  return path.join(
-    homedir(),
-    ".config",
-    "herdr",
-    "sessions",
-    name,
-    "herdr.sock",
-  );
+export function sessionSocketPath(
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (name === DEFAULT_SESSION_NAME) {
+    void env; // kept for the signature the callers pass: the name consults nothing
+    return path.join(herdrConfigDir(), "herdr.sock");
+  }
+  return path.join(herdrConfigDir(), "sessions", name, "herdr.sock");
 }
 
 // -- wire schemas -----------------------------------------------------------

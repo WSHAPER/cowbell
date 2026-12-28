@@ -36,7 +36,7 @@ const DESCRIPTION =
   "transport, a named session of this machine, keeps it), or an " +
   "unreachable API. VERDICT DERIVATION (conservative, first match wins): " +
   "dead := agent get fails with agent_not_found (pane/process gone); " +
-  "stalled-suspect := state idle|unknown AND a recent error event in the " +
+  "stalled-suspect := state idle|done|unknown AND a recent error event in the " +
   "tail — recent means within recent_ms of the check OR the error is the " +
   "newest recorded act (idle markers do not count as acts; a turn that " +
   "ended on an error with nothing after it stays suspect however long ago); " +

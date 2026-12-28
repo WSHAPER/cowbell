@@ -44,15 +44,20 @@ import { withTransport, type Transport } from "./transport-args.js";
  *
  *   dead            := agent get fails with agent_not_found — the
  *                      pane/process is gone (restart death)
- *   stalled-suspect := state idle|unknown AND a recent error event in
- *                      the tail — "recent" := within recentMs of the
+ *   stalled-suspect := state idle|done|unknown AND a recent error event
+ *                      in the tail — "recent" := within recentMs of the
  *                      check, OR the newest recorded act IS that error
  *                      (a turn that ended on an error with nothing
- *                      after it, however long ago)
+ *                      after it, however long ago). done is weighed as
+ *                      idle is: a full TUI whose pane is not focused
+ *                      rests on done (seen live), so an agent in that
+ *                      state with a recent error is the same silent stall
  *   progressing     := herdr reports working (errors, if any, stay
  *                      listed in the tail but do not outrank it)
  *   healthy         := everything else (alive, no adverse evidence;
- *                      non-recent errors stay listed in the tail)
+ *                      non-recent errors stay listed in the tail). idle
+ *                      and done without a transcript are healthy with a
+ *                      note to verify by pane before trusting it
  */
 
 /** The four-value verdict vocabulary. */
@@ -302,7 +307,14 @@ function stateSignal(info: AgentEntry): {
   return { state, notes };
 }
 
-/** First-match-wins verdict derivation (table in the module doc). */
+/**
+ * First-match-wins verdict derivation (table in the module doc). done is
+ * weighed as idle is, in both places below: a full TUI whose pane is not
+ * focused rests on done (seen live, three times on 2026-12-28), and an
+ * agent in that state with a recent error, or without its transcript,
+ * used to derive healthy. working is never a resting state: its errors
+ * stay listed but do not make it a stall.
+ */
 function deriveVerdict(
   state: StateSignal,
   transcript: TranscriptSignal,
@@ -311,23 +323,21 @@ function deriveVerdict(
   const recentErrors = transcript.available
     ? transcript.errors.filter((e) => e.recent)
     : [];
+  const resting = state.status === "idle" || state.status === "done";
   if (state.status === "working") {
     notes.push("herdr reports working");
     return "progressing";
   }
-  if (
-    (state.status === "idle" || state.status === "unknown") &&
-    recentErrors.length > 0
-  ) {
+  if ((resting || state.status === "unknown") && recentErrors.length > 0) {
     const e = recentErrors[recentErrors.length - 1]!;
     notes.push(
-      `state ${state.status} + recent ${e.kind} at ${e.created_iso} — the silent-stall signature (idle agent, errored turn)`,
+      `state ${state.status} + recent ${e.kind} at ${e.created_iso} — the silent-stall signature (agent not working, errored turn)`,
     );
     return "stalled-suspect";
   }
   notes.push(
-    state.status === "idle" && !transcript.available
-      ? "idle with no transcript evidence available — verify with agent_read (pane view) before trusting it"
+    resting && !transcript.available
+      ? `${state.status} with no transcript evidence available — verify with agent_read (pane view) before trusting it`
       : "alive; no adverse signal in the available evidence",
   );
   return "healthy";
