@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { WaitRegistry } from "../../herdr/waits.js";
+import { sessionSocketPath } from "../../herdr/socket.js";
+import type { WaitRegistry, WaitScope } from "../../herdr/waits.js";
 import { json } from "../glue.js";
 import {
   waitStartShape,
@@ -17,11 +18,24 @@ import type {
 
 /**
  * SESSION-OWNED waits — non-blocking status waits whose state lives
- * entirely in THIS cowbell process. Deliberately no transport params:
- * the herdr events socket is local-session-only.
+ * entirely in THIS cowbell process. No machine/remote: those herdr
+ * sockets are not local. wait_start takes the one transport that is —
+ * `session`, a named LOCAL session whose own socket the wait
+ * subscribes on.
  *
  * wait_start + file_wait_start: the two arming surfaces.
  */
+
+/**
+ * A named session scopes the wait to THAT session's own socket; no
+ * session, no scope — the registry subscribes on its default socket.
+ */
+function sessionScope(session: string | undefined): WaitScope | undefined {
+  return session === undefined
+    ? undefined
+    : { socketPath: sessionSocketPath(session) };
+}
+
 function registerWaitStartTools(server: McpServer, waits: WaitRegistry): void {
   server.tool(
     "wait_start",
@@ -29,14 +43,25 @@ function registerWaitStartTools(server: McpServer, waits: WaitRegistry): void {
       "{wait_id} immediately — poll wait_status. SESSION-OWNED: the wait lives in-memory in THIS " +
       "cowbell process only (no files, no daemon, no durability — it dies with this process, so an " +
       "orchestrator's pkill can never touch another session's waits, and other cowbell instances " +
-      "cannot see it by design). Subscribes directly to the local herdr socket's " +
-      "pane.agent_status_changed events (NOT `herdr agent wait` — that CLI primitive hangs " +
-      "intermittently; we route around it). The CURRENT status is checked first and fires " +
-      "immediately when already matched. timeout_ms is REQUIRED and enforced client-side — the " +
-      "wait never outlives it. machine/remote do not apply: the herdr socket is local-only.",
+      "cannot see it by design). Subscribes directly to a local herdr socket's " +
+      "pane.agent_status_changed events — the default session's, or the named `session`'s — NOT " +
+      "through `herdr agent wait`, a CLI primitive that hangs intermittently (we route around " +
+      "it). The CURRENT status is checked first and fires immediately when already matched. " +
+      "timeout_ms is REQUIRED and enforced client-side — the wait never outlives it. " +
+      "machine/remote do not apply: the herdr socket is local-only. A named LOCAL session does " +
+      "apply: pass `session` and the wait reads its agent list, subscribes and resubscribes on " +
+      "THAT session's own socket (`herdr --session <name>`) — a session that is not running " +
+      "fails the call with the connection error naming that socket; nothing is armed.",
     waitStartShape,
     async (v: WaitStartParams) =>
-      json(await waits.waitStart(v.target, v.until, v.timeout_ms)),
+      json(
+        await waits.waitStart(
+          v.target,
+          v.until,
+          v.timeout_ms,
+          sessionScope(v.session),
+        ),
+      ),
   );
   server.tool(
     "file_wait_start",
@@ -52,7 +77,7 @@ function registerWaitStartTools(server: McpServer, waits: WaitRegistry): void {
       "seen mid-report cannot fire early (the byte-threshold false positive). Path must exist and be " +
       "a regular file (fails fast otherwise); a file deleted mid-wait ends as state 'failed' with a " +
       "reason, never rotting pending. stability_ms and timeout_ms are REQUIRED; timeout is enforced " +
-      "client-side. machine/remote do not apply: the file is read by THIS process, locally.",
+      "client-side. machine/remote do not apply — and the session transport needs no parameter: the file is read by THIS process, on THIS machine, which a named session shares.",
     fileWaitStartShape,
     async (v: FileWaitStartParams) =>
       json(
@@ -85,7 +110,7 @@ function registerWaitNextTool(server: McpServer, waits: WaitRegistry): void {
       "this side's receipt. wait_status remains the full-state view. wait_cancel emits nothing " +
       "(cancelled waits are simply forgotten). opencode holds tool calls open for up to 12h " +
       "(execution timeout), so a long park is safe. Session-owned like every wait: machine/remote do " +
-      "not apply.",
+      "not apply, and session needs no parameter — the drained registry is THIS process's, whichever session called.",
     waitNextShape,
     async (v: WaitNextParams) => json(await waits.waitNext(v.timeout_ms)),
   );

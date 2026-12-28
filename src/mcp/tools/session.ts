@@ -6,10 +6,9 @@ import type { TransportParams } from "../shared.js";
 
 /**
  * `herdr session` — manage NAMED persistent sessions. Transport
- * params apply: these are API commands like the workspace/agent
- * tools (`herdr --machine <label> <command>` is a documented
- * top-level usage form, and named sessions live on remote servers
- * too — `herdr --remote <target> [--session <name>]`).
+ * params apply: these are API commands, so the transport applies.
+ * `session` is the server that receives the command, and `name` the
+ * session it manages (`herdr --session <X> session stop <Y>`).
  * `session attach` is deliberately NOT wrapped: interactive attach
  * has no sane MCP semantics.
  */

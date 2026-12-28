@@ -161,3 +161,34 @@ describe("agent surface validation (start + transport + error shape)", () => {
     }
   });
 });
+
+/**
+ * The session kind at the spec layer: discriminated by `kind`, its
+ * `name` non-empty, the object strict — the same contract the two
+ * older kinds pin above, so every caller (MCP tools, scripts) gets
+ * the same loud refusal.
+ */
+describe("transport validation: the session kind", () => {
+  const spec = sa.agentPrompt("w1:p1", "m");
+  // A thunk on purpose: withTransport throws synchronously, so the
+  // call must reach `toThrow` unevaluated (the `rejects` idiom above).
+  const session = (t: object) => () =>
+    withTransport(spec, t as { kind: "session"; name: string });
+
+  it("empty and missing names are refused, naming withTransport and the key", () => {
+    expect(session({ kind: "session", name: "" })).toThrow(
+      /withTransport.*name/,
+    );
+    expect(session({ kind: "session" })).toThrow(/withTransport.*name/);
+    expect(session({ kind: "session", name: "fleet-a" })).not.toThrow();
+  });
+
+  it("strict like its siblings: a sibling's key is an undeclared key", () => {
+    expect(session({ kind: "session", name: "fleet-a", label: "x" })).toThrow(
+      /withTransport/,
+    );
+    expect(session({ kind: "session", name: "fleet-a", extra: 1 })).toThrow(
+      /withTransport.*extra/,
+    );
+  });
+});

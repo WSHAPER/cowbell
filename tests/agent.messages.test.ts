@@ -5,9 +5,11 @@ import { describe, expect, it } from "vitest";
 import {
   agentMessages,
   isNativeOpenCodeSession,
+  isOffThisMachine,
   type MessagesDeps,
 } from "../src/herdr/messages.js";
 import { agentMessagesResultSchema } from "../src/herdr/messages.js";
+import type { Transport } from "../src/herdr/transport-args.js";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const fx = (name: string) =>
@@ -18,6 +20,31 @@ const NO_SESSION = fx("herdr-agent-get.no-session.json");
 const OC_MESSAGES = fx("opencode-message-list.sample.json");
 
 type Call = { bin: string; argv: string[] };
+
+// -- transports ----------------------------------------------------------------
+
+/**
+ * The transports that are OFF this machine — the only two that may
+ * degrade a local-only signal — each with the argv `withTransport`
+ * must prefix. Literal on purpose: the expectation is data, not a
+ * second implementation of the routing (a two-way conditional on the
+ * kind would stop narrowing the day a third kind lands).
+ */
+const OFF_MACHINE: [string, Transport, string[]][] = [
+  ["machine", { kind: "machine", label: "lab" }, ["--machine", "lab"]],
+  [
+    "remote",
+    { kind: "remote", sshTarget: "fleet@box" },
+    ["--remote", "fleet@box"],
+  ],
+];
+
+/**
+ * The `session` transport: a named LOCAL herdr session, which is this
+ * machine. The case below pins that the structured channel is kept for
+ * it; only machine and remote degrade it.
+ */
+const SESSION: Transport = { kind: "session", name: "fleet" };
 
 function fakeDeps(
   herdrOut: (call: Call) => string,
@@ -154,18 +181,84 @@ describe("agentMessages channel: pane_fallback guards", () => {
     if (r.channel !== "pane_fallback") return;
     expect(r.reason).toMatch(/opencode api unreachable: .*ENOENT/);
   });
+});
 
-  it("remote/machine transports never hit the local API", async () => {
-    const { deps, opencodeCalls } = fakeDeps(() => WITH_SESSION);
-    const r = await agentMessages(
+/**
+ * The transport matrix against the local opencode API. The guard is
+ * "off this machine" — machine and remote only — so the API is hit
+ * for no transport AND for a session transport alike; only the two
+ * remote kinds degrade, each with the published reason and both
+ * herdr calls routed.
+ */
+describe("agentMessages: transports and the local opencode API", () => {
+  const REMOTE_REASON =
+    "structured transcripts are local-session only; machine/remote transports read the pane";
+
+  for (const [kind, t, route] of OFF_MACHINE) {
+    it(`off this machine (${kind}) → pane_fallback, the API never hit`, async () => {
+      const { deps, opencodeCalls, herdrCalls } = fakeDeps(() => WITH_SESSION);
+      const r = await agentMessages("w20:p1", { transport: t }, deps);
+      expect(r.channel).toBe("pane_fallback");
+      if (r.channel !== "pane_fallback") return;
+      expect(r.reason).toBe(REMOTE_REASON);
+      expect(r.text).toBe(WITH_SESSION);
+      expect(opencodeCalls).toHaveLength(0);
+      expect(herdrCalls).toHaveLength(2); // agent get, then the pane read
+      expect(herdrCalls[0]!.argv).toEqual([
+        "herdr",
+        ...route,
+        "agent",
+        "get",
+        "w20:p1",
+      ]);
+      expect(herdrCalls[1]!.argv).toEqual([
+        "herdr",
+        ...route,
+        "agent",
+        "read",
+        "w20:p1",
+        "--source",
+        "visible",
+        "--lines",
+        "200",
+      ]);
+    });
+  }
+});
+
+describe("agentMessages: this machine, the default session or a named one", () => {
+  it("no transport (the default session) → structured, the API is hit", async () => {
+    const { deps, opencodeCalls, herdrCalls } = fakeDeps(() => WITH_SESSION);
+    const r = await agentMessages("w20:p1", {}, deps);
+    expect(r.channel).toBe("structured");
+    expect(opencodeCalls).toHaveLength(1);
+    expect(herdrCalls).toHaveLength(1);
+    expect(herdrCalls[0]!.argv).toEqual(["herdr", "agent", "get", "w20:p1"]);
+  });
+
+  it("a session transport (a named session of this machine) → structured, the API is hit", async () => {
+    const { deps, opencodeCalls, herdrCalls } = fakeDeps(() => WITH_SESSION);
+    const r = await agentMessages("w20:p1", { transport: SESSION }, deps);
+    expect(r.channel).toBe("structured");
+    expect(opencodeCalls).toHaveLength(1);
+    expect(herdrCalls).toHaveLength(1);
+    expect(herdrCalls[0]!.argv).toEqual([
+      "herdr",
+      "--session",
+      "fleet",
+      "agent",
+      "get",
       "w20:p1",
-      { transport: { kind: "remote", sshTarget: "fleet@box" } },
-      deps,
-    );
-    expect(r.channel).toBe("pane_fallback");
-    if (r.channel !== "pane_fallback") return;
-    expect(r.reason).toMatch(/local-session only/);
-    expect(opencodeCalls).toHaveLength(0);
+    ]);
+  });
+});
+
+/** The guard itself — a positive list of the off-machine kinds. */
+describe("isOffThisMachine", () => {
+  it("true for machine and remote only; no transport and a session are this machine", () => {
+    for (const [, t] of OFF_MACHINE) expect(isOffThisMachine(t)).toBe(true);
+    expect(isOffThisMachine(undefined)).toBe(false);
+    expect(isOffThisMachine(SESSION)).toBe(false);
   });
 });
 

@@ -3,7 +3,7 @@ import { execOpenCode, fetchMessages } from "../opencode/client.js";
 import type { TranscriptMessage } from "../opencode/schemas.js";
 import { parseOrThrow } from "../parse.js";
 import { runHerdr } from "./exec.js";
-import { isNativeOpenCodeSession } from "./messages.js";
+import { isNativeOpenCodeSession, isOffThisMachine } from "./messages.js";
 import {
   parseAgentInfo,
   type AgentEntry,
@@ -37,7 +37,8 @@ import { withTransport, type Transport } from "./transport-args.js";
  *      aborted turns) surface with timestamps, so "idle + recent
  *      transport error" is visible as the silent-stall signature.
  *      Unavailable (with the reason) when there is no native opencode
- *      session, on non-local transports, or when the API is down.
+ *      session, on a transport off this machine (machine/remote — a
+ *      named session of this machine keeps it), or when the API is down.
  *
  * Verdict derivation (conservative, first match wins):
  *
@@ -199,7 +200,7 @@ export interface HealthOpts {
   tail?: number;
   /** Recency window for the stalled-suspect test, ms (default 15 min). */
   recentMs?: number;
-  /** Transport for the herdr calls (the transcript stays local-only). */
+  /** Transport for the herdr calls (the tail stays unless it is off this machine). */
   transport?: Transport;
 }
 
@@ -395,7 +396,7 @@ async function errorTail(
   session: AgentSession | undefined,
   o: { tail: number; recentMs: number; now: number; transport?: Transport },
 ): Promise<TranscriptSignal> {
-  if (o.transport) {
+  if (isOffThisMachine(o.transport)) {
     return {
       available: false,
       reason:

@@ -13,9 +13,10 @@ import type { MessagesParams } from "../shared.js";
 export function registerAgentTranscriptTools(server: McpServer): void {
   server.tool(
     "agent_messages",
-    "Read an agent's structured transcript (opencode sessions via the local opencode API). " +
-      "Degrades to pane text with channel: pane_fallback when no native session is available " +
-      "or the API is unreachable. For the pane view use agent_read.",
+    "Read an agent's structured transcript (opencode sessions via this machine's opencode API). " +
+      "Degrades to pane text with channel: pane_fallback when no native session is available, the API " +
+      "is unreachable, or the transport is machine/remote (off this machine); a session transport — a " +
+      "named session of this machine — keeps the structured channel. For the pane view use agent_read.",
     withT({
       target,
       limit: z

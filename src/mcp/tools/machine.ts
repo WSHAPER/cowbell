@@ -9,20 +9,30 @@ import { text, exec } from "../glue.js";
  * routes an API command to a herdr server, and herdr's own help
  * labels those groups "helpers over the socket API" — `machine` is
  * "Manage saved SSH machines", this client's saved registry.
- * machine/remote do not apply. `add`/`reconnect` are not wrapped at
- * all (interactive SSH auth flows — no sane MCP semantics).
+ * machine/remote do not apply, and neither does a named session of
+ * this machine (the `session` transport): it is this machine too.
+ * `add`/`reconnect` are not wrapped at all (interactive SSH auth
+ * flows — no sane MCP semantics).
  */
+
+/** Appended to every machine tool description: why none takes a transport. */
+const NO_TRANSPORT =
+  ". Takes no transport parameter: the saved-SSH-machine registry is this machine's local herdr " +
+  "client's — machine/remote do not apply, and a named session (the `session` transport) is this " +
+  "machine too.";
+
 export function registerMachineTools(server: McpServer): void {
   server.tool(
     "machine_list",
-    "List machines saved in the local SSH registry",
+    "List machines saved in the local SSH registry" + NO_TRANSPORT,
     {},
     async () => text(await exec(machines.machineList())),
   );
 
   server.tool(
     "machine_status",
-    "Check saved machines without prompting for authentication — all machines when the label/id is omitted (saved local registry)",
+    "Check saved machines without prompting for authentication — all machines when the label/id is omitted (saved local registry)" +
+      NO_TRANSPORT,
     {
       label_or_id: z
         .string()
@@ -40,7 +50,8 @@ export function registerMachineTools(server: McpServer): void {
 function registerMachineAdminTools(server: McpServer): void {
   server.tool(
     "machine_rename",
-    "Rename a saved SSH machine in the local registry (sets the label shown in the sidebar)",
+    "Rename a saved SSH machine in the local registry (sets the label shown in the sidebar)" +
+      NO_TRANSPORT,
     {
       profile_id: z.string().describe("Machine profile id"),
       label: z.string().describe("New label for the machine"),
@@ -51,7 +62,7 @@ function registerMachineAdminTools(server: McpServer): void {
 
   server.tool(
     "machine_remove",
-    "Remove a saved SSH machine from the local registry",
+    "Remove a saved SSH machine from the local registry" + NO_TRANSPORT,
     {
       profile_id: z.string().describe("Machine profile id"),
     },
@@ -61,7 +72,7 @@ function registerMachineAdminTools(server: McpServer): void {
 
   server.tool(
     "machine_enable",
-    "Enable a saved SSH machine in the local registry",
+    "Enable a saved SSH machine in the local registry" + NO_TRANSPORT,
     {
       profile_id: z.string().describe("Machine profile id"),
     },
@@ -71,7 +82,7 @@ function registerMachineAdminTools(server: McpServer): void {
 
   server.tool(
     "machine_disable",
-    "Disable a saved SSH machine in the local registry",
+    "Disable a saved SSH machine in the local registry" + NO_TRANSPORT,
     {
       profile_id: z.string().describe("Machine profile id"),
     },

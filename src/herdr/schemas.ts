@@ -135,6 +135,7 @@ export const createOpts = z
 export const transport = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("machine"), label: nonEmptyText }).strict(),
   z.object({ kind: z.literal("remote"), sshTarget: nonEmptyText }).strict(),
+  z.object({ kind: z.literal("session"), name: nonEmptyText }).strict(),
 ]);
 
 /**

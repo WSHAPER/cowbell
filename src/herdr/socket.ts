@@ -59,9 +59,26 @@ export class HerdrSocketError extends Error {
 export function herdrSocketPath(env: NodeJS.ProcessEnv = process.env): string {
   if (env.HERDR_SOCKET_PATH) return env.HERDR_SOCKET_PATH;
   const config = path.join(homedir(), ".config", "herdr");
-  if (env.HERDR_SESSION)
-    return path.join(config, "sessions", env.HERDR_SESSION, "herdr.sock");
+  if (env.HERDR_SESSION) return sessionSocketPath(env.HERDR_SESSION);
   return path.join(config, "herdr.sock");
+}
+
+/**
+ * The events socket of one NAMED LOCAL session (herdr 0.9.5: a session
+ * owns a directory under ~/.config/herdr/sessions/, verified live —
+ * `herdr session list` prints this path). The default session is NOT a
+ * named session: it lives at ~/.config/herdr/herdr.sock and is the
+ * no-transport case. Design: docs/named-session-transport.md.
+ */
+export function sessionSocketPath(name: string): string {
+  return path.join(
+    homedir(),
+    ".config",
+    "herdr",
+    "sessions",
+    name,
+    "herdr.sock",
+  );
 }
 
 // -- wire schemas -----------------------------------------------------------

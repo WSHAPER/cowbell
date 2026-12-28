@@ -114,6 +114,7 @@ describe("MCP schema layer: agent_start declares model (z.infer-linked)", () => 
     const { agentStartShape } = await import("../src/mcp/shared.js");
     expect(Object.keys(agentStartShape)).toContain("model");
     expect(Object.keys(agentStartShape)).toContain("machine");
+    expect(Object.keys(agentStartShape)).toContain("session");
   });
 });
 
@@ -229,6 +230,7 @@ describe("MCP schema layer: reminder_start declares the frozen reminder contract
     expect(() => schema.parse({ text: "x", every_ms: 30_000 })).toThrow(); // recurring floor: 1 minute
     expect(Object.keys(reminderStartShape)).not.toContain("machine");
     expect(Object.keys(reminderStartShape)).not.toContain("remote");
+    expect(Object.keys(reminderStartShape)).not.toContain("session");
   });
 
   it("z.infer linkage: the registered shape AND ReminderStartParams agree", async () => {

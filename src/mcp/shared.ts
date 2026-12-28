@@ -106,15 +106,18 @@ export type WaitParams = TransportParams & {
 
 /**
  * wait_start's REGISTERED input shape — timeout_ms is REQUIRED (the
- * wait never outlives it) and there are deliberately NO transport
- * params: waits subscribe to the LOCAL herdr socket, so machine/remote
- * do not apply.
+ * wait never outlives it). machine/remote are deliberately absent:
+ * waits subscribe to a herdr socket, and those sockets are not
+ * local. `session` is the one transport that is — a NAMED LOCAL
+ * session, whose own socket (sessionSocketPath) this wait reads its
+ * agent list on and subscribes to. Design: docs/named-session-transport.md.
  */
 export const waitStartShape = {
   target: z
     .string()
     .describe(
-      "Agent name or hosting pane id — resolved via the local session's agent list",
+      "Agent name or hosting pane id — resolved via the agent list of the session the wait " +
+        "subscribes to (the named `session`, else the local default one)",
     ),
   until: z
     .array(z.enum(AGENT_STATUSES))
@@ -129,11 +132,21 @@ export const waitStartShape = {
     .describe(
       "REQUIRED client-side deadline in ms — the wait is abandoned as timed_out when it passes",
     ),
+  session: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Named LOCAL herdr session whose socket is subscribed (`herdr --session <name>`); no " +
+        "machine/remote — their sockets are not local",
+    ),
 };
 export type WaitStartParams = {
   target: string;
   until: AgentStatus[];
   timeout_ms: number;
+  /** A named local session: the wait reads and subscribes on ITS socket. */
+  session?: string;
 };
 export type WaitStatusParams = { wait_id?: string };
 export type WaitCancelParams = { wait_id?: string; all?: boolean };

@@ -31,8 +31,9 @@ const DESCRIPTION =
   "visible as the silent-stall signature. Text signatures match " +
   "machine-generated event messages only (system/synthetic/shell) — never " +
   "user or assistant prose, which narrates or quotes errors without " +
-  "stalling. Unavailable, with the reason, for " +
-  "pane-level/non-opencode agents, machine/remote transports, or an " +
+  "stalling. Unavailable, with the reason, for pane-level/non-opencode " +
+  "agents, machine/remote transports (off this machine — a session " +
+  "transport, a named session of this machine, keeps it), or an " +
   "unreachable API. VERDICT DERIVATION (conservative, first match wins): " +
   "dead := agent get fails with agent_not_found (pane/process gone); " +
   "stalled-suspect := state idle|unknown AND a recent error event in the " +

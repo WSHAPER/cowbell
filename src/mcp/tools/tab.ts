@@ -7,7 +7,7 @@ import type { TransportParams, IdParams } from "../shared.js";
 /**
  * Workspace-scoped terminal tabs, over the socket API — same shape
  * as the workspace tools: validate -> build spec -> runHerdr, with
- * transport params (machine | remote opt-in per call).
+ * transport params (machine | remote | session opt-in per call).
  */
 export function registerTabTools(server: McpServer): void {
   server.tool(

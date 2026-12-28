@@ -34,6 +34,12 @@ import {
  * error (or any stream death) means resubscribe + reconcile via an
  * authoritative agent list read — buffered events are never replayed.
  *
+ * Each status wait is bound to ONE socket, resolved once at start:
+ * its own when it was given a scope (a NAMED LOCAL session's —
+ * docs/named-session-transport.md), else the registry's. The start
+ * read, the subscription and every resubscription all speak to that
+ * one, so a wait can never drift onto another session's socket.
+ *
  * The registry also hosts FILE waits (file_wait_start): the
  * status-independent completion signal for report-marker watching.
  * Same ownership rules, same wait_id namespace, same
@@ -219,8 +225,35 @@ const filePathInput = z
     message: "path must be absolute — report watches are local to THIS process",
   });
 
+/** The socket one wait is bound to — waitStart's fourth argument. */
+export interface WaitScope {
+  /**
+   * The herdr socket every call of this wait speaks to — a named
+   * LOCAL session's (sessionSocketPath). Absent ⇒ the registry's own
+   * socketPath, then the socket layer's default resolution.
+   */
+  socketPath?: string;
+}
+
+/**
+ * STRICT on purpose: a misspelled key must fail the start loudly.
+ * Falling back to the registry's socket would be the one silent
+ * wrong answer — a wait subscribed to a session nobody asked for.
+ */
+const waitScopeSchema = z
+  .object({ socketPath: sc.nonEmptyText.optional() })
+  .strict()
+  .optional();
+
 interface LiveWait {
   record: StatusWaitRecord;
+  /**
+   * The ONE socket this wait speaks to, resolved at start from its
+   * scope or the registry's default. Carried on the live wait so the
+   * subscription and every resubscription cannot drift; undefined ⇒
+   * the socket layer resolves its default.
+   */
+  socketPath?: string;
   stream?: AgentStatusStream;
   timer?: ReturnType<typeof setTimeout>;
   attempts: number;
@@ -291,7 +324,11 @@ export type ReminderInject = (
 ) => Promise<unknown>;
 
 export interface WaitRegistryOpts {
-  /** Pin every socket call to one path (tests point this at a mock). */
+  /**
+   * The socket of every wait started WITHOUT its own scope (tests
+   * point this at a mock). A wait given a scope speaks to that
+   * scope's socket instead — all additive, nothing global changes.
+   */
   socketPath?: string;
   /**
    * The reminder fire action. REQUIRED for reminder_start: absent ⇒
@@ -326,17 +363,25 @@ export class WaitRegistry {
    * the target already sits in a wanted state; otherwise arms the
    * event stream + the REQUIRED client-side deadline and returns the
    * pending record right away — waiting is never blocking.
+   *
+   * `scope` binds the wait to one socket (a named local session's);
+   * without one, the registry's. Every socket call the wait makes
+   * uses it. A socket that is not there fails the start right here
+   * with the connection error naming the path: nothing is registered
+   * and nothing is armed.
    */
   async waitStart(
     target: string,
     until: AgentStatus[],
     timeoutMs: number,
+    scope?: WaitScope,
   ): Promise<StatusWaitRecord> {
     target = parseOrThrow("waitStart", sc.agentTarget, target);
     until = parseOrThrow("waitStart", z.array(sc.agentStatus).min(1), until);
     timeoutMs = parseOrThrow("waitStart", sc.timeoutMs, timeoutMs);
+    const socketPath = this.socketFor(scope);
 
-    const entry = await this.resolveTarget(target);
+    const entry = await this.resolveTarget(target, socketPath);
     const wait: LiveWait = {
       record: waitRecordSchema.parse({
         wait_id: `wait_${randomUUID()}`,
@@ -346,6 +391,7 @@ export class WaitRegistry {
         state: "pending",
         started_ms: Date.now(),
       }),
+      socketPath,
       attempts: 0,
     };
     this.waits.set(wait.record.wait_id, wait);
@@ -736,32 +782,48 @@ export class WaitRegistry {
   }
 
   /**
-   * Resolve a target (name or hosting pane id) against the live agent
-   * list. Unknown targets fail the wait_start call itself — an honest
-   * immediate error beats a wait that can only ever time out.
+   * The ONE socket a wait speaks to, resolved once at start: its own
+   * scope when it was given one (a named local session), else the
+   * registry's socketPath, else whatever the socket layer resolves.
    */
-  private async resolveTarget(target: string): Promise<AgentEntry> {
-    const hit = (await this.readAgents()).find(
+  private socketFor(scope: WaitScope | undefined): string | undefined {
+    const parsed = parseOrThrow("waitStart", waitScopeSchema, scope);
+    return parsed?.socketPath ?? this.opts.socketPath;
+  }
+
+  /**
+   * Resolve a target (name or hosting pane id) against the live agent
+   * list OF THE GIVEN SOCKET. Unknown targets fail the wait_start call
+   * itself — an honest immediate error beats a wait that can only
+   * ever time out.
+   */
+  private async resolveTarget(
+    target: string,
+    socketPath: string | undefined,
+  ): Promise<AgentEntry> {
+    const hit = (await this.readAgents(socketPath)).find(
       (a) => a.pane_id === target || a.name === target,
     );
     if (!hit)
       throw new Error(
-        `waitStart: target ${JSON.stringify(target)} not found in the local herdr session (agent list)`,
+        `waitStart: target ${JSON.stringify(target)} not found in the herdr session (agent list)${
+          socketPath === undefined ? "" : ` read on ${socketPath}`
+        }`,
       );
     return hit;
   }
 
   /** Authoritative agent list on its own one-request connection. */
-  private async readAgents(): Promise<AgentEntry[]> {
+  private async readAgents(socketPath?: string): Promise<AgentEntry[]> {
     return parseAgentListResult(
-      await herdrSocketRequest("agent.list", {}, this.opts),
+      await herdrSocketRequest("agent.list", {}, { socketPath }),
     );
   }
 
   /** Authoritative state read; fires when the target is already there. */
   private async reconcile(wait: LiveWait): Promise<void> {
     if (wait.record.state !== "pending") return;
-    const hit = (await this.readAgents().catch(() => [])).find(
+    const hit = (await this.readAgents(wait.socketPath).catch(() => [])).find(
       (a) => a.pane_id === wait.record.pane_id,
     );
     if (hit && wait.record.until.includes(statusOf(hit)))
@@ -781,7 +843,7 @@ export class WaitRegistry {
           void this.recover(wait);
         },
       },
-      this.opts,
+      { socketPath: wait.socketPath },
     )
       .then((stream) => {
         wait.stream = stream;
@@ -807,7 +869,9 @@ export class WaitRegistry {
     if (wait.record.state !== "pending") return;
     wait.attempts += 1;
     if (cause instanceof HerdrSocketError && cause.code === "not_found") {
-      const agents = await this.readAgents().catch(() => [] as AgentEntry[]);
+      const agents = await this.readAgents(wait.socketPath).catch(
+        () => [] as AgentEntry[],
+      );
       if (!agents.some((a) => a.pane_id === wait.record.pane_id)) return; // pane gone: hold pending, timeout decides
     }
     const delay =

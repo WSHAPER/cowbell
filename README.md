@@ -95,7 +95,9 @@ Add to your MCP client config:
 | `wait_cancel`     | Cancel one (`wait_id`) or all owned waits                                           |
 | `reminder_start`  | Arm a scheduled self-reminder: at fire time cowbell injects `text` into the session |
 
-Every herdr-backed tool accepts optional `machine` or `remote` parameters (mutually exclusive). Without them, commands run against your local herdr session. Remote workspaces and agents are invisible in the local UI, so callers opt in per call. Exceptions: `models_list` (local opencode API) and the wait/reminder tools (process-local — herdr events socket, watched files, or the local opencode service) take no transport params, and neither do the machine tools; the saved SSH-machine registry lives in the local herdr client by construction.
+Every herdr-backed tool accepts optional `machine`, `remote` or `session` parameters (mutually exclusive); an empty string is refused for any of the three, never read as not given. Without them, commands run against the default local herdr session. Remote workspaces and agents are invisible in the local UI, so callers opt in per call. Exceptions: `models_list` (local opencode API) and the process-local wait/reminder tools (watched files, this cowbell process, or the local opencode service) take no transport params, `wait_start` (a local herdr events socket) never takes `machine`/`remote`, and neither do the machine tools; the saved SSH-machine registry lives in the local herdr client by construction.
+
+`session` is THIS machine: a named local herdr session has its own socket (`~/.config/herdr/sessions/<name>/herdr.sock`), its own workspaces and agents, but the same opencode service and the same filesystem as the default session — so whatever is local by nature applies to it unchanged, and only `machine` and `remote` degrade anything. The opencode API — `models_list`, the structured channel of `agent_messages`, the transcript tail of `agent_health`, the injection of `reminder_start` — is one service per machine, and a named session's agents reach it: on `machine`/`remote`, `agent_messages` falls back to the pane and `agent_health` reports its tail unavailable, each with the reason it publishes; on `session` both stay. `file_wait_start`, `wait_next`, `wait_status` and `wait_cancel` read THIS cowbell process and THIS filesystem: no transport parameter, for any transport. `models_list`, `reminder_start` and the machine tools take none either — there is nothing to route.
 
 ### Tabs
 
@@ -293,6 +295,7 @@ npm run lint           # eslint (typechecked)
 npm run test           # vitest
 npm run e2e            # full loop against live herdr
 npm run e2e:wait-own-pane -- /tmp/evidence.json   # own-pane wait-until-idle live e2e
+npm run e2e:session            # opt-in e2e: a named session driven through the built server (COWBELL_E2E_SESSION_TRANSPORT=1)
 npm run bench          # e2e + hyperfine
 ```
 

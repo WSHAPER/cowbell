@@ -5,6 +5,7 @@ import {
   type AgentHealthResult,
   type HealthDeps,
 } from "../src/herdr/health.js";
+import type { Transport } from "../src/herdr/transport-args.js";
 
 /**
  * The agent_health decision matrix. The verdict is derived from three
@@ -15,6 +16,31 @@ import {
 const NOW = Date.parse("2026-10-20T12:00:00.000Z");
 
 type Call = { bin: string; argv: string[] };
+
+// -- transports ----------------------------------------------------------------
+
+/**
+ * The transports that are OFF this machine — the only two that degrade
+ * the tail — each with the argv `withTransport` must prefix. Literal
+ * on purpose: the expectation is data, not a second implementation of
+ * the routing (a two-way conditional on the kind would stop narrowing
+ * the day a third kind lands).
+ */
+const OFF_MACHINE: [string, Transport, string[]][] = [
+  ["machine", { kind: "machine", label: "lab" }, ["--machine", "lab"]],
+  [
+    "remote",
+    { kind: "remote", sshTarget: "fleet@box" },
+    ["--remote", "fleet@box"],
+  ],
+];
+
+/**
+ * The `session` transport: a named LOCAL herdr session, which is this
+ * machine. The case below pins that the tail is read for it; only
+ * machine and remote lose it.
+ */
+const SESSION: Transport = { kind: "session", name: "fleet" };
 
 function fakeDeps(
   herdrOut: (call: Call) => string,
@@ -527,21 +553,73 @@ describe("agentHealth: transcript signal unavailability", () => {
     expect(r.verdict).toBe("healthy"); // no error evidence ≠ no errors
     expect(r.notes.join(" ")).toMatch(/verify with agent_read/);
   });
+});
 
-  it("remote/machine transport → local-only transcript, herdr calls routed", async () => {
+/**
+ * The transport matrix against the local opencode API. The guard is
+ * "off this machine" — machine and remote only — so the tail is read
+ * for no transport AND for a session transport alike; only the two
+ * remote kinds lose it, each with the published reason and the
+ * herdr call routed.
+ */
+describe("agentHealth: transports and the local opencode API", () => {
+  const REMOTE_REASON =
+    "structured transcripts are local-session only; machine/remote transports cannot read the opencode API";
+
+  for (const [kind, t, route] of OFF_MACHINE) {
+    it(`off this machine (${kind}) → tail unavailable with the published reason, herdr routed`, async () => {
+      const { deps, opencodeCalls, herdrCalls } = fakeDeps(() =>
+        agentGet({ agent_session: NATIVE_SESSION }),
+      );
+      const r = await agentHealth("w20:p1", { transport: t }, deps);
+      expect(r.transcript.available).toBe(false);
+      if (r.transcript.available) return;
+      expect(r.transcript.reason).toBe(REMOTE_REASON);
+      expect(opencodeCalls).toHaveLength(0);
+      expect(herdrCalls).toHaveLength(1);
+      expect(herdrCalls[0]!.argv).toEqual([
+        "herdr",
+        ...route,
+        "agent",
+        "get",
+        "w20:p1",
+      ]);
+      // idle with no transcript evidence: alive, and the note says to
+      // verify by pane before trusting it
+      expect(r.verdict).toBe("healthy");
+      expect(r.notes.join(" ")).toMatch(/verify with agent_read/);
+    });
+  }
+});
+
+describe("agentHealth: this machine, the default session or a named one", () => {
+  it("no transport (the default session) → the tail is read", async () => {
     const { deps, opencodeCalls, herdrCalls } = fakeDeps(() =>
       agentGet({ agent_session: NATIVE_SESSION }),
     );
-    const r = await agentHealth(
-      "w20:p1",
-      { transport: { kind: "remote", sshTarget: "fleet@box" } },
-      deps,
+    const r = await agentHealth("w20:p1", {}, deps);
+    expect(r.transcript.available).toBe(true);
+    expect(opencodeCalls).toHaveLength(1);
+    expect(herdrCalls).toHaveLength(1);
+    expect(herdrCalls[0]!.argv).toEqual(["herdr", "agent", "get", "w20:p1"]);
+  });
+
+  it("a session transport (a named session of this machine) → the tail is read, herdr routed to that session", async () => {
+    const { deps, opencodeCalls, herdrCalls } = fakeDeps(() =>
+      agentGet({ agent_session: NATIVE_SESSION }),
     );
-    expect(r.transcript.available).toBe(false);
-    if (r.transcript.available) return;
-    expect(r.transcript.reason).toMatch(/local-session only/);
-    expect(opencodeCalls).toHaveLength(0);
-    expect(herdrCalls[0]!.argv).toContain("--remote");
+    const r = await agentHealth("w20:p1", { transport: SESSION }, deps);
+    expect(r.transcript.available).toBe(true);
+    expect(opencodeCalls).toHaveLength(1);
+    expect(herdrCalls).toHaveLength(1);
+    expect(herdrCalls[0]!.argv).toEqual([
+      "herdr",
+      "--session",
+      "fleet",
+      "agent",
+      "get",
+      "w20:p1",
+    ]);
   });
 });
 

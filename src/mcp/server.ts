@@ -22,10 +22,12 @@ import { registerTabTools } from "./tools/tab.js";
  * specs. Every tool body is: validate -> build spec -> runHerdr.
  * No ad-hoc command strings anywhere.
  *
- * EVERY tool carries the optional transport params (`machine` |
- * `remote`); the default is ALWAYS the local herdr session. Remote
- * workspaces and agents do not appear in the local UI — callers opt
- * in per call.
+ * Every tool wrapped in `withT` carries the optional transport params
+ * (`machine` | `remote` | `session`, a named local session); the
+ * process-local tools carry none, but for `wait_start`, which alone
+ * carries `session`, the socket it subscribes on. The default is ALWAYS
+ * the default local herdr session. Remote workspaces and agents do not
+ * appear in the local UI — callers opt in per call.
  *
  * Composition root only: each per-domain registrar lives in
  * src/mcp/tools/<domain>.ts (moved verbatim from this file). The

@@ -20,8 +20,8 @@ import { withTransport, type Transport } from "./transport-args.js";
  *   2. opencode targets → one validated call to the local opencode
  *      background service (`opencode api` handles discovery + auth),
  *   3. everything else (no native session, non-opencode session,
- *      remote transport, API unreachable) degrades to the pane-level
- *      `agent read` — and the result SAYS so via channel.
+ *      a transport off this machine, API unreachable) degrades to the
+ *      pane-level `agent read` — and the result SAYS so via channel.
  *
  * agent_read stays the pane view (spinner/blocked states, exactly
  * what is on screen); this is the transcript view (structured turns).
@@ -65,6 +65,23 @@ export type AgentMessagesResult = z.output<typeof agentMessagesResultSchema>;
 /** Transport was machine/remote: structured transcripts are local-session only. */
 const REASON_REMOTE_TRANSPORT =
   "structured transcripts are local-session only; machine/remote transports read the pane";
+
+/**
+ * "Off this machine" — the one transport question the local-only
+ * signals ask (the structured channel here, the transcript tail of
+ * agent_health). True for `machine` and `remote` ONLY: no transport
+ * (the default session) and a named session of this machine (the
+ * `session` transport) are both false, because the opencode API is
+ * one service per machine and a named session's agents reach it.
+ *
+ * A positive list of the remote kinds on purpose — never a test on
+ * the kind being `session`: a transport that is not a remote herdr
+ * is this machine until proven otherwise, whichever kinds the
+ * spec layer grows.
+ */
+export function isOffThisMachine(t: Transport | undefined): boolean {
+  return t !== undefined && (t.kind === "machine" || t.kind === "remote");
+}
 
 /** No native agent_session (pane-level agent); `id` is the JSON-quoted agent identity. */
 const REASON_NO_NATIVE_SESSION = (id: string): string =>
@@ -116,7 +133,7 @@ export async function agentMessages(
   );
 
   const session = info.agent_session;
-  if (opts.transport) {
+  if (isOffThisMachine(opts.transport)) {
     return paneFallback(deps, target, opts, {
       reason: REASON_REMOTE_TRANSPORT,
     });

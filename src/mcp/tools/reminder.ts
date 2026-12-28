@@ -11,7 +11,9 @@ import type { ReminderStartParams } from "../shared.js";
  * MCP push channel reaches an opencode session (the wait_next
  * research verdict, anomalyco/opencode#48855), so the injected
  * prompt IS the wakeup. Deliberately no transport params: the
- * injection rides the local opencode background service.
+ * injection rides THIS machine's opencode background service, one
+ * service per machine that a named session of it (the `session`
+ * transport) shares.
  */
 
 /** opencode's documented per-request session identity channel. */
@@ -60,7 +62,8 @@ export function registerReminderTools(
       "wait_next; cancel via wait_cancel; kind 'reminder', target = the session id). A failed fire " +
       "(e.g. background service down at fire time) records state 'failed' + reason after its bounded " +
       "retries. NOTE: this MUTATES the target conversation on a timer — that is the feature. " +
-      "machine/remote do not apply.",
+      "machine/remote do not apply, and the `session` transport needs no parameter: the injection " +
+      "rides this machine's opencode service, which a named session of this machine shares.",
     reminderStartShape,
     (v: ReminderStartParams, extra: { _meta?: Record<string, unknown> }) =>
       json(
